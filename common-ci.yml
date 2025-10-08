@@ -1,0 +1,73 @@
+name: Common Security & Quality Checks
+
+on:
+  workflow_call:
+    inputs:
+      run_dir:
+        description: "Path to project directory (e.g., be)"
+        required: true
+        type: string
+
+jobs:
+  snyk-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Node & Snyk
+        run: |
+          npm install -g snyk
+          snyk auth ${{ secrets.SNYK_TOKEN }}
+
+      - name: Run Snyk Test
+        run: |
+          cd ${{ inputs.run_dir }}
+          npx snyk test --file=poetry.lock --package-manager=poetry --severity-threshold=high
+
+      - name: Monitor on Snyk Dashboard
+        run: |
+          cd ${{ inputs.run_dir }}
+          npx snyk monitor --file=poetry.lock --package-manager=poetry
+
+  license-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          cd ${{ inputs.run_dir }}
+          python -m ensurepip
+          pip install --upgrade pip
+          pip install poetry pip-licenses
+          poetry lock
+          poetry install --no-root
+      - name: Generate License Report
+        run: |
+          cd ${{ inputs.run_dir }}
+          pip-licenses --from=mixed --format=markdown > licenses.md
+      - name: Upload license report
+        uses: actions/upload-artifact@v4
+        with:
+          name: license-report
+          path: ${{ inputs.run_dir }}/licenses.md
+
+  sonar-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          pip install "python-dotenv[cli]" pysonar
+      - name: Run SonarQube
+        env:
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          cd ${{ inputs.run_dir }}
+          python -m dotenv -f ../.env run -- pysonar
